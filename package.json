@@ -1,6 +1,10 @@
 {
   "name": "decky-sunshine",
   "version": "2026.09.30-f449c58",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/s0t7x/decky-sunshine.git"
+  },
   "description": "Stream your Steam Deck screen to another device with minimal effort.",
   "type": "module",
   "scripts": {
