@@ -1,7 +1,7 @@
 import { ChangeEvent, FC } from 'react'
-import { DialogButton, Dropdown, TextField, ModalRoot, Field } from "@decky/ui";
+import { DialogButton, DialogButtonPrimary, Dropdown, TextField, ModalRoot, Field } from "@decky/ui";
 import { playSound } from "../util/util";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { PendingPairing } from "../util/types";
 
 // How often the open requests are read again, so one the user starts on the
@@ -27,7 +27,17 @@ export const PairingModal: FC<{
     const [wasPairingSuccessful, setWasPairingSuccessful ] = useState<boolean | null>(null);
     const [isWaitingForResponse, setIsWaitingForResponse ] = useState(false);
 
-    const reloadRequests = async () => setRequests(await loadRequests());
+    // A ref, not state: the interval keeps the reloadRequests of the first render
+    const isPairing = useRef(false);
+
+    const reloadRequests = async () => {
+      // Sunshine's web server takes no other connection while it holds the
+      // PIN request open, so a read now would only fail
+      if (isPairing.current) {
+        return;
+      }
+      setRequests(await loadRequests());
+    };
 
     useEffect(() => {
       reloadRequests();
@@ -42,7 +52,9 @@ export const PairingModal: FC<{
     const tryPair = async () => {
       playSound("https://steamloopback.host/sounds/deck_ui_side_menu_fly_in.wav");
       setIsWaitingForResponse(true)
+      isPairing.current = true;
       const success = await onPair(selected!.id, pin, clientName);
+      isPairing.current = false;
       if (success){
         closeModal?.()
       }
@@ -99,12 +111,14 @@ export const PairingModal: FC<{
         {isWaitingForResponse && <span>Waiting for response...</span>}
         {wasPairingSuccessful === false &&
           <span style={{ color: 'red' }}>Pairing failed. Start pairing on the client again and enter its new PIN.</span>}
-        <DialogButton onClick={() => tryPair()} disabled={ !selected || pin.length < 4 || clientName.length < 1 || isWaitingForResponse == true }>
-          Pair
-        </DialogButton>
-        <DialogButton onClick={() => cancelRequest()} disabled={ !selected || isWaitingForResponse }>
-          Cancel request
-        </DialogButton>
+        <div style={{ display: 'flex', gap: '0.5em' }}>
+          <DialogButton onClick={() => cancelRequest()} disabled={ !selected || isWaitingForResponse }>
+            Cancel request
+          </DialogButton>
+          <DialogButtonPrimary onClick={() => tryPair()} disabled={ !selected || pin.length < 4 || clientName.length < 1 || isWaitingForResponse == true }>
+            Pair
+          </DialogButtonPrimary>
+        </div>
       </ModalRoot>
     );
 };

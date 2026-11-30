@@ -158,6 +158,26 @@ describe("the open requests", () => {
     expect(requestList().value).toBe("aaaa");
   });
 
+  it("does not look while a pairing is in flight, and looks right after it", async () => {
+    // Sunshine's web server takes no other connection while it holds the PIN
+    // request open - every read in that time fails and would claim Sunshine
+    // cannot be reached
+    vi.useFakeTimers();
+    let finish: (value: boolean) => void = () => {};
+    const loadRequests = vi.fn().mockResolvedValue([LAPTOP]);
+    open({ loadRequests, onPair: () => new Promise<boolean>((r) => { finish = r; }) });
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    fill("1234");
+    fireEvent.click(pairButton());
+    const before = loadRequests.mock.calls.length;
+
+    await act(() => vi.advanceTimersByTimeAsync(10000));
+    expect(loadRequests).toHaveBeenCalledTimes(before);
+
+    await act(async () => finish(false));
+    expect(loadRequests).toHaveBeenCalledTimes(before + 1);
+  });
+
   it("stops looking once it is closed", async () => {
     vi.useFakeTimers();
     const loadRequests = vi.fn().mockResolvedValue([]);
