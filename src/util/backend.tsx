@@ -1,10 +1,25 @@
 import { call } from "@decky/api";
-import type { SunshineVersionInfo, WebUiInfo } from './types';
+import type { PendingPairing, SunshineVersionInfo, WebUiInfo } from './types';
 import { LOG_TAG } from "./constants";
 
 class Backend {
-    public pair = async (pin: string, clientName: string): Promise<boolean> => {
-        const result = await this.call<[pin: string, clientName: string], boolean>("pair", pin, clientName);
+    public getPendingPairings = async (): Promise<PendingPairing[] | null> => {
+        const result = await this.call<[], PendingPairing[] | null>("get_pending_pairings");
+        return result;
+    };
+
+    public pair = async (pairingId: string, pin: string, clientName: string): Promise<boolean> => {
+        const result = await this.call<[pairingId: string, pin: string, clientName: string], boolean>(
+            "pair",
+            pairingId,
+            pin,
+            clientName
+        );
+        return result === true;
+    };
+
+    public cancelPairing = async (pairingId: string): Promise<boolean> => {
+        const result = await this.call<[pairingId: string], boolean>("cancel_pairing", pairingId);
         return result === true;
     };
 

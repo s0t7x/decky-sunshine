@@ -241,9 +241,11 @@ const Content: FC = () => {
             onClick={() =>
               showModal(
                 <PairingModal
-                  onPair={async (pin: string, clientName: string) => {
+                  loadRequests={() => backend.getPendingPairings()}
+                  onCancelRequest={(pairingId: string) => backend.cancelPairing(pairingId)}
+                  onPair={async (pairingId: string, pin: string, clientName: string) => {
                     try {
-                      const success = await backend.pair(pin, clientName);
+                      const success = await backend.pair(pairingId, pin, clientName);
                     // While testing, sometimes, the Sunshine process stopped when trying
                     // to pair multiple times with a wrong PIN. Thus, it safer to update
                     // the state again for now until we figure out what we are doing wrong

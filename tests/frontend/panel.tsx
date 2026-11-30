@@ -50,6 +50,8 @@ export function answerWith(answers: Record<string, unknown> = {}) {
     set_force_composition: (args: unknown[]) => args[0],
     get_sunshine_version_info: IDLE_VERSION,
     get_web_ui_info: { ip: "192.168.1.38", editing_ready: true },
+    get_pending_pairings: [PENDING_REQUEST],
+    cancel_pairing: true,
   };
   setCallHandler((method, args) => {
     const answer = method in answers ? answers[method] : defaults[method];
@@ -101,8 +103,14 @@ export function logIn(dialog: Dialog, username = "admin", password = "hunter2") 
   fireEvent.click(dialog.getByRole("button", { name: "Login" }));
 }
 
-export function pairClient(dialog: Dialog, clientName = "TV", pin = "1234") {
+/** The request the backend lists by default - the one a client just opened. */
+export const PENDING_REQUEST = { id: "48055f59faed99e9e352c3440bdf8c3b", name: "roth", address: "192.168.1.29" };
+
+/** Fills the dialog in and submits it once it has found a request to pair. */
+export async function pairClient(dialog: Dialog, clientName = "TV", pin = "1234") {
   fireEvent.change(dialog.getByLabelText("Client name"), { target: { value: clientName } });
   fireEvent.change(dialog.getByLabelText("PIN"), { target: { value: pin } });
-  fireEvent.click(dialog.getByRole("button", { name: "Pair" }));
+  const pair = dialog.getByRole("button", { name: "Pair" }) as HTMLButtonElement;
+  await waitFor(() => expect(pair.disabled).toBe(false));
+  fireEvent.click(pair);
 }

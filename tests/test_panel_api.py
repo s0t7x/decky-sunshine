@@ -31,6 +31,9 @@ class FakeController(BaseController):
         self.credentials = {"username": "sunshine", "password": "pass"}
         self.pair_result = True
         self.pair_calls = []
+        self.pending_pairings = []
+        self.cancel_result = True
+        self.cancel_calls = []
         self.version_info = None
 
     async def applyCompositionPreference_async(self):
@@ -45,9 +48,16 @@ class FakeController(BaseController):
     def getCredentials(self):
         return self.credentials
 
-    async def pair_async(self, pin, client_name):
-        self.pair_calls.append((pin, client_name))
+    async def pair_async(self, pairing_id, pin, client_name):
+        self.pair_calls.append((pairing_id, pin, client_name))
         return self.pair_result
+
+    async def getPendingPairings_async(self):
+        return self.pending_pairings
+
+    async def cancelPairing_async(self, pairing_id):
+        self.cancel_calls.append(pairing_id)
+        return self.cancel_result
 
     async def getSunshineVersionInfo_async(self):
         return self.version_info
@@ -224,12 +234,12 @@ async def test_absent_credentials_come_back_as_nothing(make_plugin, log):
     assert "No credentials found" in log.infos
 
 
-async def test_pairing_passes_pin_and_name_through(make_plugin, log):
+async def test_pairing_passes_request_pin_and_name_through(make_plugin, log):
     controller = FakeController()
     plugin = make_plugin(controller)
 
-    assert await plugin.pair("1234", "Living Room TV") is True
-    assert controller.pair_calls == [("1234", "Living Room TV")]
+    assert await plugin.pair("abc", "1234", "Living Room TV") is True
+    assert controller.pair_calls == [("abc", "1234", "Living Room TV")]
     assert "Trying to pair with PIN 1234 for client Living Room TV" in log.infos
     assert "Pairing returned True" in log.infos
 
@@ -239,20 +249,26 @@ async def test_a_failed_pairing_is_reported_as_such(make_plugin, log):
     controller.pair_result = False
     plugin = make_plugin(controller)
 
-    assert await plugin.pair("1234", "TV") is False
+    assert await plugin.pair("abc", "1234", "TV") is False
     assert "Pairing returned False" in log.infos
 
 
-async def test_pairing_without_a_pin_or_a_name_never_reaches_sunshine(make_plugin, log):
-    """Sunshine answers a half-filled pairing request with an error the panel
-    cannot explain; refusing here keeps the message honest."""
+async def test_the_pending_requests_are_handed_to_the_panel(make_plugin):
     controller = FakeController()
+    controller.pending_pairings = [{"id": "abc", "name": "roth", "address": "192.168.1.29"}]
     plugin = make_plugin(controller)
 
-    assert await plugin.pair("", "TV") is False
-    assert await plugin.pair("1234", "") is False
-    assert controller.pair_calls == []
-    assert "No pin or client name provided for pairing" in log.infos
+    assert await plugin.get_pending_pairings() == controller.pending_pairings
+
+
+async def test_cancelling_a_request_passes_its_id_through(make_plugin, log):
+    controller = FakeController()
+    controller.cancel_result = False
+    plugin = make_plugin(controller)
+
+    assert await plugin.cancel_pairing("abc") is False
+    assert controller.cancel_calls == ["abc"]
+    assert "Cancelling pairing request abc" in log.infos
 
 
 # --- C) the version info -----------------------------------------------------

@@ -10,3 +10,10 @@ export interface WebUiInfo {
     ip: string | null;
     editing_ready: boolean;
 }
+
+// A pairing request a client has opened and that waits for its PIN
+export interface PendingPairing {
+    id: string;
+    name: string;
+    address: string;
+}
