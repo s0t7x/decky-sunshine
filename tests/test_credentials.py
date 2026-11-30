@@ -6,12 +6,11 @@ username and password for the panel to show, and a malformed one must not take
 the panel down with it - it comes out of a settings file that survives plugin
 updates and can be anything.
 
-Pairing is the other half. Sunshine's /api/pin answers true whenever a pairing
-request is pending, whether or not the PIN was right
-(LizardByte/Sunshine#3944), so the plugin decides for itself: count the clients
-with that name before and after, and call it paired only if there is one more.
+Pairing is the other half. Since Sunshine 2026.914 a client that starts pairing
+opens a pending request with an id; the PIN goes to that id, and Sunshine
+answers only once the client has finished the handshake - so its status is
+the answer (it no longer says true for any PIN, LizardByte/Sunshine#3944).
 """
-import asyncio
 
 import pytest
 
@@ -210,45 +209,24 @@ async def test_no_answer_at_all_is_none(password_setter, logger):
 
 # --- pairing ------------------------------------------------------------------
 
-@pytest.fixture
-def no_sleep(monkeypatch):
-    """The pause before the client list is re-read, recorded rather than
-    dropped - it is the whole reason the second read sees anything."""
-    slept = []
-
-    async def instant(seconds):
-        slept.append(seconds)
-
-    monkeypatch.setattr(asyncio, "sleep", instant)
-    return slept
+REQUEST_ID = "48055f59faed99e9e352c3440bdf8c3b"
+PENDING = {"id": REQUEST_ID, "name": "roth", "address": "192.168.1.29"}
 
 
 @pytest.fixture
-def pairer(bare_controller):
-    """A controller whose client list and /api/pin call are scripted.
+def pin_api(bare_controller):
+    """A controller whose /api/pin answers are scripted and whose calls are
+    recorded with everything _request_async was handed."""
 
-    clients is the named_certs list before the pairing, then after it.
-    """
-
-    def _make(clients, pin_result=None, list_fails=False, list_fails_after=False):
-        states = list(clients)
+    def _make(answer=None):
         controller = bare_controller(requests=[])
 
-        async def request(path, data=None):
-            controller.requests.append((path, data))
-            if path == "/api/clients/list":
-                already_paired = any(p == "/api/pin" for p, _ in controller.requests)
-                if list_fails or (list_fails_after and already_paired):
-                    return RequestResult.failure(RequestError.UNREACHABLE)
-                names = states.pop(0) if len(states) > 1 else states[0]
-                return RequestResult.success({
-                    "status": True,
-                    "named_certs": [{"name": name} for name in names],
-                })
-            if path == "/api/pin":
-                return pin_result if pin_result is not None else \
-                    RequestResult.success({"status": True})
-            raise AssertionError(f"unexpected path {path}")
+        async def request(path, data=None, method=None, timeout=5):
+            controller.requests.append({"path": path, "data": data,
+                                        "method": method, "timeout": timeout})
+            if path != "/api/pin":
+                raise AssertionError(f"unexpected path {path}")
+            return answer if answer is not None else RequestResult.success({"status": True})
 
         controller._request_async = request
         return controller
@@ -256,98 +234,124 @@ def pairer(bare_controller):
     return _make
 
 
-async def test_a_client_that_appeared_counts_as_paired(pairer, no_sleep):
-    controller = pairer([[], ["Living Room TV"]])
+async def test_the_pending_requests_are_what_sunshine_lists(pin_api):
+    controller = pin_api(RequestResult.success({"pairings": [PENDING]}))
 
-    assert await controller.pair_async("1234", "Living Room TV") is True
-    assert no_sleep == [1], \
-        "the list is re-read after a pause, or it still shows the state before the pairing"
-
-
-async def test_a_client_list_that_did_not_change_is_not_a_pairing(pairer, no_sleep):
-    """The bug this works around: /api/pin answers true for a pending request
-    whatever PIN it was given."""
-    controller = pairer([["Other"]])
-
-    assert await controller.pair_async("9999", "Living Room TV") is False
+    assert await controller.getPendingPairings_async() == [PENDING]
+    assert controller.requests == [{"path": "/api/pin", "data": None,
+                                    "method": None, "timeout": 5}], \
+        "a plain GET - a body would turn it into the POST that submits a PIN"
 
 
-async def test_a_second_device_with_the_same_name_is_recognised(pairer, no_sleep):
-    """Client names are not unique - one more with that name is the signal,
-    not the name being present."""
-    controller = pairer([["TV"], ["TV", "TV"]])
+async def test_no_pending_request_is_an_empty_list_not_a_failure(pin_api):
+    controller = pin_api(RequestResult.success({"pairings": []}))
 
-    assert await controller.pair_async("1234", "TV") is True
+    assert await controller.getPendingPairings_async() == []
 
 
-async def test_a_pin_without_a_name_never_reaches_sunshine(pairer, logger):
-    controller = pairer([[]])
+async def test_pending_requests_that_cannot_be_read_are_no_answer(pin_api, logger):
+    """An empty list would tell the user to start pairing on the client when
+    they already have - the panel has to be able to say "could not read"."""
+    controller = pin_api(RequestResult.failure(RequestError.UNREACHABLE))
 
-    assert await controller.pair_async("1234", "") is False
-    assert await controller.pair_async("", "TV") is False
-    assert controller.requests == []
-    assert "No pin or client name provided for pairing" in logger.infos
+    assert await controller.getPendingPairings_async() is None
+    assert "Could not read the pending pairing requests" in logger.errors
 
 
-async def test_a_rejected_pin_is_reported_rather_than_verified(pairer, no_sleep, logger):
-    controller = pairer([[], ["TV"]],
-                        pin_result=RequestResult.success({"status": False}))
+async def test_an_answer_without_a_list_of_requests_is_no_answer(pin_api, logger):
+    """What a Sunshine before 2026.914 or a changed API would look like."""
+    controller = pin_api(RequestResult.success({"status": True}))
 
-    assert await controller.pair_async("1234", "TV") is False
+    assert await controller.getPendingPairings_async() is None
+    assert "Could not read the pending pairing requests" in logger.errors
+
+
+async def test_the_pin_goes_to_the_chosen_request(pin_api):
+    controller = pin_api()
+
+    assert await controller.pair_async(REQUEST_ID, "1234", "TV") is True
+    assert controller.requests[0]["data"] == {"pairing_id": REQUEST_ID, "pin": "1234",
+                                              "name": "TV"}
+    assert controller.requests[0]["method"] is None
+
+
+async def test_the_pin_request_outlasts_the_handshake(pin_api):
+    """Sunshine holds the answer back until the client has finished pairing,
+    for up to its ping_timeout - 10 s by default. Giving up before that reports
+    a pairing as failed that then goes through."""
+    controller = pin_api()
+
+    await controller.pair_async(REQUEST_ID, "1234", "TV")
+
+    assert controller.requests[0]["timeout"] > 10
+
+
+async def test_a_pin_sunshine_did_not_accept_is_not_a_pairing(pin_api, logger):
+    """A wrong PIN, a client that gave up, or a request that expired - Sunshine
+    says false for all of them."""
+    controller = pin_api(RequestResult.success({"status": False}))
+
+    assert await controller.pair_async(REQUEST_ID, "9999", "TV") is False
+    assert "Sunshine did not complete the pairing" in logger.infos
+
+
+async def test_an_answer_without_a_status_is_not_a_pairing(pin_api):
+    controller = pin_api(RequestResult.success({}))
+
+    assert await controller.pair_async(REQUEST_ID, "1234", "TV") is False
+
+
+async def test_a_pin_that_did_not_reach_sunshine_is_not_a_pairing(pin_api, logger):
+    controller = pin_api(RequestResult.failure(RequestError.OTHER))
+
+    assert await controller.pair_async(REQUEST_ID, "1234", "TV") is False
     assert "Failed to send PIN and client name to Sunshine" in logger.errors
 
 
-async def test_a_client_list_that_cannot_be_read_stops_the_pairing(pairer, logger):
-    """Without a count before, "one more afterwards" cannot be decided - and
-    guessing would report a pairing that did not happen."""
-    controller = pairer([[]], list_fails=True)
+@pytest.mark.parametrize("pairing_id, pin, name", [
+    ("", "1234", "TV"), (REQUEST_ID, "", "TV"), (REQUEST_ID, "1234", ""),
+])
+async def test_an_incomplete_pairing_never_reaches_sunshine(pin_api, logger,
+                                                            pairing_id, pin, name):
+    controller = pin_api()
 
-    assert await controller.pair_async("1234", "TV") is False
-    assert controller.requests == [("/api/clients/list", None)]
-    assert "Could not get client count before pairing" in logger.errors
-
-
-async def test_the_pin_and_name_are_what_sunshine_gets(pairer, no_sleep):
-    controller = pairer([[], ["TV"]])
-
-    await controller.pair_async("1234", "TV")
-
-    assert ("/api/pin", {"pin": "1234", "name": "TV"}) in controller.requests
+    assert await controller.pair_async(pairing_id, pin, name) is False
+    assert controller.requests == []
+    assert "No pairing request, pin or client name provided for pairing" in logger.infos
 
 
-async def test_a_client_list_without_a_status_is_no_answer(bare_controller):
-    """Sunshine answers 200 with status false when it is not happy; treating
-    that as an empty list would make every pairing look successful."""
-    controller = bare_controller()
+async def test_a_request_is_cancelled_by_its_id(pin_api):
+    controller = pin_api()
 
-    async def request(path, data=None):
-        return RequestResult.success({"status": False})
-
-    controller._request_async = request
-
-    assert await controller._getCountOfClientName_async("TV") is None
+    assert await controller.cancelPairing_async(REQUEST_ID) is True
+    assert controller.requests[0]["data"] == {"pairing_id": REQUEST_ID}
+    assert controller.requests[0]["method"] == "DELETE", \
+        "a POST to /api/pin would submit a PIN instead"
 
 
-async def test_clients_with_other_names_are_not_counted(bare_controller):
-    controller = bare_controller()
+async def test_a_request_sunshine_did_not_cancel_is_reported(pin_api, logger):
+    """Typically one that expired or completed in the meantime."""
+    controller = pin_api(RequestResult.success({"status": False}))
 
-    async def request(path, data=None):
-        return RequestResult.success({
-            "status": True,
-            "named_certs": [{"name": "TV"}, {"name": "Laptop"}, {"name": "TV"}],
-        })
-
-    controller._request_async = request
-
-    assert await controller._getCountOfClientName_async("TV") == 2
+    assert await controller.cancelPairing_async(REQUEST_ID) is False
+    assert f"Sunshine did not cancel pairing request {REQUEST_ID}" in logger.errors
 
 
-async def test_a_client_list_that_dies_after_the_pin_is_not_a_pairing(pairer, no_sleep,
-                                                                     logger):
-    """Sunshine may well have taken the PIN, but we cannot see it - and the
-    panel telling the user they are paired when they are not is worse than
-    telling them to try again."""
-    controller = pairer([[]], list_fails_after=True)
+async def test_a_cancel_without_a_status_is_not_a_cancel(pin_api):
+    controller = pin_api(RequestResult.success({}))
 
-    assert await controller.pair_async("1234", "TV") is False
-    assert "Could not get client count after pairing" in logger.errors
+    assert await controller.cancelPairing_async(REQUEST_ID) is False
+
+
+async def test_a_cancel_that_did_not_reach_sunshine_is_reported(pin_api, logger):
+    controller = pin_api(RequestResult.failure(RequestError.UNREACHABLE))
+
+    assert await controller.cancelPairing_async(REQUEST_ID) is False
+    assert f"Sunshine did not cancel pairing request {REQUEST_ID}" in logger.errors
+
+
+async def test_a_cancel_without_a_request_never_reaches_sunshine(pin_api):
+    controller = pin_api()
+
+    assert await controller.cancelPairing_async("") is False
+    assert controller.requests == []

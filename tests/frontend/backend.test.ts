@@ -30,7 +30,9 @@ const methods: {
   name: string; run: () => Promise<unknown>; onFailure: unknown;
   backendMethod: string; args: unknown[];
 }[] = [
-  { name: "pair", run: () => backend.pair("1234", "client"), onFailure: false, backendMethod: "pair", args: ["1234", "client"] },
+  { name: "pair", run: () => backend.pair("abc", "1234", "client"), onFailure: false, backendMethod: "pair", args: ["abc", "1234", "client"] },
+  { name: "getPendingPairings", run: () => backend.getPendingPairings(), onFailure: null, backendMethod: "get_pending_pairings", args: [] },
+  { name: "cancelPairing", run: () => backend.cancelPairing("abc"), onFailure: false, backendMethod: "cancel_pairing", args: ["abc"] },
   { name: "isSunshineRunning", run: () => backend.isSunshineRunning(), onFailure: false, backendMethod: "is_sunshine_running", args: [] },
   { name: "areCredentialsValid", run: () => backend.areCredentialsValid(), onFailure: null, backendMethod: "are_credentials_valid", args: [] },
   { name: "setCredentials", run: () => backend.setCredentials("u", "p"), onFailure: null, backendMethod: "set_credentials", args: ["u", "p"] },
@@ -104,7 +106,7 @@ describe("what the bridge writes to the console", () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     setCallHandler(() => { throw error; });
 
-    await backend.pair("1234", "TV");
+    await backend.pair("abc", "1234", "TV");
 
     expect(logged).toHaveBeenCalledWith("[SUN]", "Backend method pair failed", error);
   });

@@ -81,26 +81,27 @@ async def test_the_wrapper_does_not_block_the_loop(bare_controller, async_name,
     await asyncio.wait_for(call, timeout=5)
 
 
-async def test_the_request_wrapper_forwards_path_and_data(bare_controller):
+async def test_the_request_wrapper_forwards_everything_it_is_given(bare_controller):
     """_request_async goes through run_in_executor directly rather than through
     _to_thread, because it has arguments to pass."""
     controller = bare_controller(calls=[])
     marker = object()
 
-    def record(path, data=None):
-        controller.calls.append((path, data))
+    def record(path, data=None, method=None, timeout=5):
+        controller.calls.append((path, data, method, timeout))
         return marker
 
     controller._request = record
 
-    assert await controller._request_async("/api/pin", {"pin": "1234"}) is marker
-    assert controller.calls == [("/api/pin", {"pin": "1234"})]
+    assert await controller._request_async("/api/pin", {"pin": "1234"}, "DELETE", 30) is marker
+    assert controller.calls == [("/api/pin", {"pin": "1234"}, "DELETE", 30)]
 
 
-async def test_the_request_wrapper_defaults_to_no_data(bare_controller):
+async def test_the_request_wrapper_defaults_to_a_plain_short_request(bare_controller):
     controller = bare_controller(calls=[])
-    controller._request = lambda path, data=None: controller.calls.append((path, data))
+    controller._request = lambda path, data=None, method=None, timeout=None: \
+        controller.calls.append((path, data, method, timeout))
 
     await controller._request_async("/api/apps")
 
-    assert controller.calls == [("/api/apps", None)]
+    assert controller.calls == [("/api/apps", None, None, 5)]

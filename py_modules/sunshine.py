@@ -58,6 +58,9 @@ class SunshineController:
     # Sunshine runs as root, so its config lives in the root user's home
     SunshineConfigPath = "/root/.var/app/dev.lizardbyte.app.Sunshine/config/sunshine/sunshine.conf"
     WebUiPort = 47990
+    # Seconds a PIN may take: Sunshine answers /api/pin only once the client
+    # has finished pairing, after up to its ping_timeout (10 s by default)
+    PairingTimeout = 30
     # The system installation, which is where Sunshine is installed
     FlatpakSystemPath = "/var/lib/flatpak"
     # How old flatpak lets a remote's appstream data get before a plain
@@ -951,43 +954,54 @@ class SunshineController:
         # A missing atom means gamescope (re)started without the override
         return int(value_match.group(1)) if value_match else 0
 
-    async def pair_async(self, pin, client_name) -> bool:
+    async def getPendingPairings_async(self) -> list | None:
         """
-        Send a PIN and client name to the Sunshine server.
+        List the pairing requests clients have opened and that wait for a PIN.
+        :return: The requests as Sunshine lists them (id, name, address; oldest
+            first), or None if they could not be read
+        """
+        res = await self._request_async("/api/pin")
+        pairings = res.data.get("pairings") if res.ok else None
+        if not isinstance(pairings, list):
+            self.logger.error("Could not read the pending pairing requests")
+            return None
+        return pairings
+
+    async def pair_async(self, pairing_id, pin, client_name) -> bool:
+        """
+        Send a PIN and client name for a pending pairing request to Sunshine.
+        :param pairing_id: The id of the pending request the PIN belongs to
         :param pin: The PIN to send
         :param client_name: The client_name to send
         :return: True if the Sunshine reported a successful pairing, False otherwise
         """
-        if not pin or not client_name:
-            self.logger.info("No pin or client name provided for pairing")
+        if not pairing_id or not pin or not client_name:
+            self.logger.info("No pairing request, pin or client name provided for pairing")
             return False
 
-        # /api/pin always returns true when there is a pairing request
-        # (https://github.com/LizardByte/Sunshine/issues/3944)
-        # Thus, as a workaround, we check whether the client_name
-        # is now in the list of clients. As these names
-        # do not have to be unique, i.e. a client with the given
-        # client_name could already have been in that list, we check
-        # whether there now is one more client with that name.
-        count_before = await self._getCountOfClientName_async(client_name)
-        if count_before is None:
-            self.logger.error("Could not get client count before pairing")
-            return False
-
-        res = await self._request_async("/api/pin", { "pin": pin, "name": client_name })
-        if not res.ok or not res.data.get("status"):
+        res = await self._request_async("/api/pin", {"pairing_id": pairing_id, "pin": pin, "name": client_name},
+                                        timeout=self.PairingTimeout)
+        if not res.ok:
             self.logger.error("Failed to send PIN and client name to Sunshine")
             return False
-
-        # It seems Sunshine needs a moment to update the client list,
-        # so we need to wait shortly before checking the client list again
-        await asyncio.sleep(1)
-        count_after = await self._getCountOfClientName_async(client_name)
-        if count_after is None:
-            self.logger.error("Could not get client count after pairing")
+        if res.data.get("status") is not True:
+            self.logger.info("Sunshine did not complete the pairing")
             return False
+        return True
 
-        return count_after == count_before + 1
+    async def cancelPairing_async(self, pairing_id) -> bool:
+        """
+        Cancel a pending pairing request, so the client can start a new one.
+        :param pairing_id: The id of the pending request
+        :return: True if Sunshine cancelled it, False otherwise
+        """
+        if not pairing_id:
+            return False
+        res = await self._request_async("/api/pin", {"pairing_id": pairing_id}, method="DELETE")
+        if not res.ok or res.data.get("status") is not True:
+            self.logger.error(f"Sunshine did not cancel pairing request {pairing_id}")
+            return False
+        return True
 
     async def getSunshineVersionInfo_async(self) -> dict:
         """
@@ -1189,28 +1203,32 @@ class SunshineController:
         loop = asyncio.get_event_loop()
         return await loop.run_in_executor(None, func)
 
-    async def _request_async(self, path, data=None) -> RequestResult:
+    async def _request_async(self, path, data=None, method=None, timeout=5) -> RequestResult:
         """
         Make an async HTTP request to the Sunshine server.
         :param path: The path of the request
         :param data: The request data (optional)
+        :param method: The HTTP method (optional; GET without data, POST with)
+        :param timeout: Seconds to wait for the answer
         :return: A RequestResult
         """
         loop = asyncio.get_event_loop()
-        return await loop.run_in_executor(None, self._request, path, data)
+        return await loop.run_in_executor(None, self._request, path, data, method, timeout)
 
-    def _request(self, path, data=None) -> RequestResult:
+    def _request(self, path, data=None, method=None, timeout=5) -> RequestResult:
         """
         Make an HTTP request to the Sunshine server.
         :param path: The path of the request
         :param data: The request data (optional)
+        :param method: The HTTP method (optional; GET without data, POST with)
+        :param timeout: Seconds to wait for the answer
         :return: A RequestResult
         """
         try:
-            request = self._createRequest(path, data)
+            request = self._createRequest(path, data, method)
             # The timeout must be passed here: OpenerDirector.open() unconditionally
             # overwrites a timeout attribute set on the Request object.
-            with self.opener.open(request, timeout=5) as response:
+            with self.opener.open(request, timeout=timeout) as response:
                 if response.getcode() != OK:
                     self.logger.error(f"Request to path '{path}' failed with code: {response.getcode()}")
                     return RequestResult.failure(RequestError.OTHER)
@@ -1241,16 +1259,17 @@ class SunshineController:
             self.logger.exception(f"An error occurred when performing a request to path '{path}'", exc_info=e)
             return RequestResult.failure(RequestError.OTHER)
 
-    def _createRequest(self, path, data=None) -> Request:
+    def _createRequest(self, path, data=None, method=None) -> Request:
         """
         Create a Request with necessary headers and set the data accordingly.
         :param path: The path of the request
         :param data: The data to send to the server (optional)
+        :param method: The HTTP method (optional; GET without data, POST with)
         :return: A configured Request object
         """
         sunshineBaseUrl = "https://127.0.0.1:47990"
         url = sunshineBaseUrl + path
-        request = Request(url)
+        request = Request(url, method=method)
         request.add_header("User-Agent", "decky-sunshine")
         request.add_header("Connection", "keep-alive")
         request.add_header("Accept", "application/json, */*; q=0.01")
@@ -1443,18 +1462,6 @@ class SunshineController:
             self.environment_variables["PULSE_SERVER"] = pulse_env_var
             self.logger.info(f"Updated PULSE_SERVER to {pulse_env_var}")
         return True
-
-    async def _getCountOfClientName_async(self, client_name) -> int | None:
-        """
-        Get the count of clients with the given client_name.
-        :param client_name: The client name to count
-        :return: The count of clients with the given name, or None if an error occurred
-        """
-        res = await self._request_async("/api/clients/list")
-        if not res.ok or not res.data.get("status"):
-            return None
-
-        return len([client for client in res.data.get("named_certs", []) if client.get("name") == client_name])
 
     def _wasBwrapCopied(self) -> bool:
         """

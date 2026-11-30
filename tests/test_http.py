@@ -314,6 +314,24 @@ def test_the_request_does_not_wait_forever(api):
     assert controller.opened[0][1] == 5
 
 
+def test_a_caller_can_wait_longer_than_the_default(api):
+    """/api/pin holds its answer until the client finished pairing."""
+    controller = api()
+
+    controller._request("/api/pin", {"pin": "1234"}, timeout=30)
+
+    assert controller.opened[0][1] == 30
+
+
+def test_the_method_reaches_the_opener(api):
+    controller = api()
+
+    controller._request("/api/pin", {"pairing_id": "x"}, method="DELETE")
+
+    request, _ = controller.opened[0]
+    assert request.get_method() == "DELETE"
+
+
 # A client name with an umlaut in it, because that is the only kind of body
 # that can tell the two codecs apart - pure ASCII encodes identically in both.
 def test_the_response_charset_is_honoured(api):
@@ -507,6 +525,22 @@ def test_data_is_sent_as_json(bare_controller):
     assert request.get_header("Content-type") == "application/json"
     assert request.data == b'{"pin": "1234", "name": "TV"}', \
         "UTF-8 on the wire, and no re-ordering or re-spacing by anything in between"
+
+
+def test_without_a_method_a_body_decides_between_get_and_post(bare_controller):
+    controller = bare_controller(authHeader="")
+
+    assert controller._createRequest("/api/pin").get_method() == "GET"
+    assert controller._createRequest("/api/pin", {"pin": "1234"}).get_method() == "POST"
+
+
+def test_a_method_overrides_what_the_body_implies(bare_controller):
+    """DELETE /api/pin carries a body, which on its own would make it a POST."""
+    controller = bare_controller(authHeader="")
+
+    request = controller._createRequest("/api/pin", {"pairing_id": "x"}, method="DELETE")
+
+    assert request.get_method() == "DELETE"
 
 
 def test_redirects_are_not_followed():

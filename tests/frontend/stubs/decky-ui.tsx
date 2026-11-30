@@ -77,6 +77,21 @@ export const Focusable: FC<Child & Record<string, unknown>> = ({ children, ...re
 
 export const ModalRoot: FC<Child> = ({ children }) => <div>{children}</div>;
 
+// A native <select>, so a test picks an option the way a user does. Each
+// option's value is its data as a string - the pairing dialog keys them by
+// request id, which already is one.
+export const Dropdown: FC<{
+  rgOptions: { data: unknown; label: ReactNode }[];
+  selectedOption: unknown;
+  disabled?: boolean;
+  onChange?: (option: { data: unknown; label: ReactNode }) => void;
+}> = ({ rgOptions, selectedOption, disabled, onChange }) => (
+  <select value={String(selectedOption)} disabled={disabled}
+          onChange={(e) => onChange?.(rgOptions.find((o) => String(o.data) === e.target.value)!)}>
+    {rgOptions.map((o) => <option key={String(o.data)} value={String(o.data)}>{o.label}</option>)}
+  </select>
+);
+
 // `disabled` is forwarded, unlike the focus props above: the modals use it to
 // keep a half-filled form from being submitted, which is behaviour a test has
 // to be able to see.

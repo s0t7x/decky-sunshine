@@ -1,17 +1,19 @@
 /**
  * Tests for the pairing dialog.
  *
- * Pairing is the one thing in this panel the user cannot retry blind: the PIN
- * shown on the client is valid for one attempt, and Sunshine's own /api/pin
- * cannot be trusted to say whether it worked (LizardByte/Sunshine#3944). So
- * the dialog has to be strict about what it sends and honest about what came
- * back - a silent failure here reads as "the Deck is broken" rather than
- * "type it again".
+ * Since Sunshine 2026.914 a client that starts pairing opens a request on the
+ * Deck, and the PIN has to go to that request. The dialog lists the open
+ * requests while it is open - the user usually starts pairing on the client
+ * after opening it - and a PIN is good for one attempt: whatever goes wrong,
+ * Sunshine drops the request and the client has to start over. So the dialog
+ * has to be strict about what it sends and honest about what came back - a
+ * silent failure here reads as "the Deck is broken" rather than "start again".
  */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PairingModal } from "../../src/components/PairingModal";
+import type { PendingPairing } from "../../src/util/types";
 import { resetStubs, textFieldProps } from "./stubs/decky-ui";
 import { playedSounds } from "./sounds";
 
@@ -23,61 +25,235 @@ beforeEach(() => {
   played = playedSounds();
 });
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+// Sunshine lists the oldest request first
+const LAPTOP: PendingPairing = { id: "aaaa", name: "roth", address: "192.168.1.29" };
+const PHONE: PendingPairing = { id: "bbbb", name: "roth", address: "192.168.1.40" };
+
+type Props = Partial<Parameters<typeof PairingModal>[0]>;
+
+function open(props: Props = {}) {
+  return render(<PairingModal
+    loadRequests={async () => [LAPTOP]}
+    onPair={async () => true}
+    onCancelRequest={async () => true}
+    {...props} />);
+}
+
 const pairButton = () => screen.getByRole("button", { name: "Pair" }) as HTMLButtonElement;
+const cancelButton = () => screen.getByRole("button", { name: "Cancel request" }) as HTMLButtonElement;
 const field = (label: string) => screen.getByLabelText(label);
+const requestList = () => field("Pairing request") as HTMLSelectElement;
 
 function fill(pin: string, clientName = "Living Room TV") {
   fireEvent.change(field("Client name"), { target: { value: clientName } });
   fireEvent.change(field("PIN"), { target: { value: pin } });
 }
 
-describe("pairing modal", () => {
-  it("gives the submit the click feedback the rest of the client gives", async () => {
-    render(<PairingModal onPair={async () => true} />);
+/** Fill in and submit once the dialog has found a request to pair. */
+async function submit(pin = "1234", clientName = "Living Room TV") {
+  fill(pin, clientName);
+  await waitFor(() => expect(pairButton().disabled).toBe(false));
+  fireEvent.click(pairButton());
+}
 
+describe("the open requests", () => {
+  it("lists them newest first, by name and address", async () => {
+    // Moonlight sends the same name for every device, so the address is what
+    // tells two of them apart
+    open({ loadRequests: async () => [LAPTOP, PHONE] });
+
+    await waitFor(() => expect([...requestList().options].map((o) => o.textContent))
+      .toEqual(["roth (192.168.1.40)", "roth (192.168.1.29)"]));
+  });
+
+  it("picks the newest one, which is the one the user just started", async () => {
+    const onPair = vi.fn().mockResolvedValue(true);
+    open({ loadRequests: async () => [LAPTOP, PHONE], onPair });
+
+    await submit();
+
+    await waitFor(() => expect(onPair).toHaveBeenCalledWith("bbbb", "1234", "Living Room TV"));
+  });
+
+  it("pairs the one the user chose instead", async () => {
+    const onPair = vi.fn().mockResolvedValue(true);
+    open({ loadRequests: async () => [LAPTOP, PHONE], onPair });
+    await waitFor(() => expect(requestList().options).toHaveLength(2));
+
+    fireEvent.change(requestList(), { target: { value: "aaaa" } });
+    await submit();
+
+    await waitFor(() => expect(onPair).toHaveBeenCalledWith("aaaa", "1234", "Living Room TV"));
+  });
+
+  it("keeps the user's choice when the list is read again", async () => {
+    vi.useFakeTimers();
+    const onPair = vi.fn().mockResolvedValue(true);
+    open({ loadRequests: async () => [LAPTOP, PHONE], onPair });
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    fireEvent.change(requestList(), { target: { value: "aaaa" } });
+
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+
+    expect(requestList().value).toBe("aaaa");
+  });
+
+  it("falls back to the newest one when the chosen one is gone", async () => {
+    vi.useFakeTimers();
+    let requests = [LAPTOP, PHONE];
+    open({ loadRequests: async () => requests });
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    fireEvent.change(requestList(), { target: { value: "aaaa" } });
+
+    requests = [PHONE];
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+
+    expect(requestList().value).toBe("bbbb");
+  });
+
+  it("tells the user to start pairing on the client while there is none", async () => {
+    open({ loadRequests: async () => [] });
+
+    expect(await screen.findByText(/No pairing request yet/)).toBeTruthy();
     fill("1234");
-    fireEvent.click(pairButton());
+    expect(pairButton().disabled).toBe(true);
+    expect(cancelButton().disabled).toBe(true);
+  });
+
+  it("says so when Sunshine could not be asked, rather than that there is none", async () => {
+    open({ loadRequests: async () => null });
+
+    expect(await screen.findByText(/Could not read the pairing requests/)).toBeTruthy();
+    expect(screen.queryByText(/No pairing request yet/)).toBeNull();
+    fill("1234");
+    expect(pairButton().disabled).toBe(true);
+  });
+
+  it("says neither before Sunshine has answered", () => {
+    open({ loadRequests: () => new Promise(() => {}) });
+
+    expect(screen.queryByText(/No pairing request yet/)).toBeNull();
+    expect(screen.queryByText(/Could not read the pairing requests/)).toBeNull();
+    fill("1234");
+    expect(pairButton().disabled).toBe(true);
+  });
+
+  it("looks again every two seconds, so a request started later shows up", async () => {
+    vi.useFakeTimers();
+    const loadRequests = vi.fn().mockResolvedValue([]);
+    open({ loadRequests });
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(loadRequests).toHaveBeenCalledTimes(1);
+
+    await act(() => vi.advanceTimersByTimeAsync(1999));
+    expect(loadRequests).toHaveBeenCalledTimes(1);
+    loadRequests.mockResolvedValue([LAPTOP]);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+
+    expect(loadRequests).toHaveBeenCalledTimes(2);
+    expect(requestList().value).toBe("aaaa");
+  });
+
+  it("stops looking once it is closed", async () => {
+    vi.useFakeTimers();
+    const loadRequests = vi.fn().mockResolvedValue([]);
+    const view = open({ loadRequests });
+    await act(() => vi.advanceTimersByTimeAsync(0));
+
+    view.unmount();
+    await act(() => vi.advanceTimersByTimeAsync(10000));
+
+    expect(loadRequests).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("cancelling a request", () => {
+  it("cancels the chosen one and shows the list without it right away", async () => {
+    // What frees a client that gave up: Sunshine refuses it a new request
+    // while the old one is open
+    let requests = [LAPTOP, PHONE];
+    const onCancelRequest = vi.fn(async (id: string) => {
+      requests = requests.filter((r) => r.id !== id);
+      return true;
+    });
+    open({ loadRequests: async () => requests, onCancelRequest });
+    await waitFor(() => expect(requestList().options).toHaveLength(2));
+    fireEvent.change(requestList(), { target: { value: "aaaa" } });
+
+    fireEvent.click(cancelButton());
+
+    await waitFor(() => expect(onCancelRequest).toHaveBeenCalledWith("aaaa"));
+    await waitFor(() => expect(requestList().options).toHaveLength(1));
+  });
+
+  it("is not offered while a pairing is in flight", async () => {
+    open({ onPair: () => new Promise<boolean>(() => {}) });
+
+    await submit();
+
+    await waitFor(() => expect(cancelButton().disabled).toBe(true));
+  });
+});
+
+describe("pairing", () => {
+  it("gives the submit the click feedback the rest of the client gives", async () => {
+    open();
+
+    await submit();
 
     await waitFor(() => expect(played).toEqual(["https://steamloopback.host/sounds/deck_ui_side_menu_fly_in.wav"]));
   });
 
-  it("sends the PIN and the client name the user typed", async () => {
+  it("sends the request, the PIN and the client name the user typed", async () => {
     const onPair = vi.fn().mockResolvedValue(true);
-    render(<PairingModal onPair={onPair} />);
+    open({ onPair });
 
-    fill("1234");
-    fireEvent.click(pairButton());
+    await submit();
 
-    await waitFor(() => expect(onPair).toHaveBeenCalledWith("1234", "Living Room TV"));
+    await waitFor(() => expect(onPair).toHaveBeenCalledWith("aaaa", "1234", "Living Room TV"));
   });
 
   it("closes itself once the client is paired", async () => {
     const closeModal = vi.fn();
-    render(<PairingModal closeModal={closeModal} onPair={async () => true} />);
+    open({ closeModal });
 
-    fill("1234");
-    fireEvent.click(pairButton());
+    await submit();
 
     await waitFor(() => expect(closeModal).toHaveBeenCalled());
   });
 
-  it("stays open and says so when the pairing did not work", async () => {
+  it("stays open and tells the user to start over when the pairing did not work", async () => {
     const closeModal = vi.fn();
-    render(<PairingModal closeModal={closeModal} onPair={async () => false} />);
+    open({ closeModal, onPair: async () => false });
 
-    fill("9999");
-    fireEvent.click(pairButton());
+    await submit("9999");
 
-    expect(await screen.findByText(/Pairing failed/)).toBeTruthy();
+    expect(await screen.findByText(
+      "Pairing failed. Start pairing on the client again and enter its new PIN.")).toBeTruthy();
     expect(closeModal).not.toHaveBeenCalled();
+  });
+
+  it("reads the requests again after an attempt, which Sunshine has dropped", async () => {
+    let requests = [LAPTOP];
+    open({
+      loadRequests: async () => requests,
+      onPair: async () => { requests = []; return false; },
+    });
+
+    await submit();
+
+    expect(await screen.findByText(/No pairing request yet/)).toBeTruthy();
   });
 
   it("shows that it is waiting while the backend is working", async () => {
     let release: (value: boolean) => void = () => {};
-    render(<PairingModal onPair={() => new Promise<boolean>((r) => { release = r; })} />);
+    open({ onPair: () => new Promise<boolean>((r) => { release = r; }) });
 
-    fill("1234");
-    fireEvent.click(pairButton());
+    await submit();
 
     expect(await screen.findByText("Waiting for response...")).toBeTruthy();
     release(false);
@@ -86,34 +262,43 @@ describe("pairing modal", () => {
 
   it("cannot be submitted twice while the first attempt is in flight", async () => {
     const onPair = vi.fn(() => new Promise<boolean>(() => {}));
-    render(<PairingModal onPair={onPair} />);
+    open({ onPair });
 
-    fill("1234");
-    fireEvent.click(pairButton());
+    await submit();
     await waitFor(() => expect(pairButton().disabled).toBe(true));
 
     fireEvent.click(pairButton());
     expect(onPair).toHaveBeenCalledTimes(1);
   });
 
-  it("will not submit without a PIN of four digits", () => {
-    render(<PairingModal onPair={async () => true} />);
+  it("will not submit without a PIN of four digits", async () => {
+    open();
+    await waitFor(() => expect(requestList().value).toBe("aaaa"));
 
     fill("123");
 
     expect(pairButton().disabled).toBe(true);
   });
 
-  it("will not submit without a client name", () => {
-    render(<PairingModal onPair={async () => true} />);
+  it("will not submit without a client name", async () => {
+    open();
+    await waitFor(() => expect(requestList().value).toBe("aaaa"));
 
     fill("1234", "");
 
     expect(pairButton().disabled).toBe(true);
   });
 
+  it("accepts a client name of one character", async () => {
+    open();
+
+    fill("1234", "x");
+
+    await waitFor(() => expect(pairButton().disabled).toBe(false));
+  });
+
   it("refuses a fifth digit rather than sending a truncated PIN", () => {
-    render(<PairingModal onPair={async () => true} />);
+    open();
     fill("1234");
 
     fireEvent.change(field("PIN"), { target: { value: "12345" } });
@@ -122,33 +307,26 @@ describe("pairing modal", () => {
   });
 
   it("refuses anything that is not a digit", () => {
-    render(<PairingModal onPair={async () => true} />);
+    open();
 
     fireEvent.change(field("PIN"), { target: { value: "12a4" } });
 
     expect((field("PIN") as HTMLInputElement).value).toBe("");
   });
 
-  it("lets the user correct the PIN by deleting it", () => {
-    render(<PairingModal onPair={async () => true} />);
+  it("lets the user correct the PIN by deleting it", async () => {
+    open();
     fill("1234");
 
     fireEvent.change(field("PIN"), { target: { value: "" } });
 
     expect((field("PIN") as HTMLInputElement).value).toBe("");
+    await waitFor(() => expect(requestList().value).toBe("aaaa"));
     expect(pairButton().disabled).toBe(true);
   });
 
-  it("accepts a client name of one character", () => {
-    render(<PairingModal onPair={async () => true} />);
-
-    fill("1234", "x");
-
-    expect(pairButton().disabled).toBe(false);
-  });
-
   it("offers to clear a field only once it holds something", () => {
-    render(<PairingModal onPair={async () => true} />);
+    open();
 
     expect(textFieldProps.every((p) => p.bShowClearAction === false)).toBe(true);
 
@@ -160,7 +338,7 @@ describe("pairing modal", () => {
   });
 
   it("keeps the PIN field numeric for the on-screen keyboard", () => {
-    render(<PairingModal onPair={async () => true} />);
+    open();
 
     const pin = textFieldProps.find((p) => String(p.description).startsWith("The PIN"));
     expect(pin!.mustBeNumeric).toBe(true);
@@ -169,16 +347,15 @@ describe("pairing modal", () => {
 
   it("tells the user how many digits the PIN has", () => {
     // The only place that says it - the field itself accepts any length
-    render(<PairingModal onPair={async () => true} />);
+    open();
 
     expect(textFieldProps.map((p) => p.description)).toContain(
       "The PIN as shown on the client / device you want to pair (4 digits)");
   });
 
   it("clears the failure message when the PIN is retyped", async () => {
-    render(<PairingModal onPair={async () => false} />);
-    fill("9999");
-    fireEvent.click(pairButton());
+    open({ onPair: async () => false });
+    await submit("9999");
     await screen.findByText(/Pairing failed/);
 
     fireEvent.change(field("PIN"), { target: { value: "1111" } });

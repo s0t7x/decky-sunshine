@@ -258,14 +258,18 @@ class Plugin:
                 failures += 1
                 decky.logger.error("Couldn't restart Sunshine after it went away")
 
-    async def pair(self, pin, client_name):
-        if not pin or not client_name:
-            decky.logger.info("No pin or client name provided for pairing")
-            return False
+    async def get_pending_pairings(self):
+        return await self.sunshineController.getPendingPairings_async()
+
+    async def pair(self, pairing_id, pin, client_name):
         decky.logger.info(f"Trying to pair with PIN {pin} for client {client_name}")
-        send = await self.sunshineController.pair_async(pin, client_name)
+        send = await self.sunshineController.pair_async(pairing_id, pin, client_name)
         decky.logger.info(f"Pairing returned {send}")
         return send
+
+    async def cancel_pairing(self, pairing_id):
+        decky.logger.info(f"Cancelling pairing request {pairing_id}")
+        return await self.sunshineController.cancelPairing_async(pairing_id)
 
     async def set_credentials(self, username, password):
         if not username or not password:

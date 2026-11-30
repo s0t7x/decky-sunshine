@@ -20,7 +20,7 @@ import backend from "../../src/util/backend";
 import { calls, reset } from "./stubs/decky-api";
 import { lastModal, resetStubs } from "./stubs/decky-ui";
 import {
-  IDLE_VERSION, PENDING_UPDATE, button, countOf, loadPlugin, logIn, neverAnswers,
+  IDLE_VERSION, PENDING_REQUEST, PENDING_UPDATE, button, countOf, loadPlugin, logIn, neverAnswers,
   openDialog, openPanel, openPanelPending, pairClient, status,
 } from "./panel";
 
@@ -397,7 +397,7 @@ describe("what the panel does when the backend layer itself gives way", () => {
     vi.spyOn(backend, "pair").mockRejectedValue(gone);
     fireEvent.click(button("Pair Client"));
 
-    pairClient(openDialog());
+    await pairClient(openDialog());
 
     await waitFor(() => expect(logged)
       .toHaveBeenCalledWith("[SUN]", "Failed to pair Sunshine:", gone));
@@ -422,7 +422,7 @@ describe("what the panel does when the backend layer itself gives way", () => {
     const before = countOf("is_sunshine_running");
 
     const modal = openDialog();
-    pairClient(modal);
+    await pairClient(modal);
 
     await waitFor(() => expect(countOf("is_sunshine_running")).toBeGreaterThan(before));
   });
@@ -444,7 +444,7 @@ describe("what the panel does when the backend layer itself gives way", () => {
     fireEvent.click(button("Pair Client"));
 
     const modal = openDialog();
-    pairClient(modal);
+    await pairClient(modal);
 
     expect(await modal.findByText(/Pairing failed/)).toBeTruthy();
   });
@@ -469,15 +469,29 @@ describe("pairing", () => {
     expect(button("Pair Client").disabled).toBe(true);
   });
 
-  it("hands the PIN and the client name on to the backend", async () => {
+  it("hands the request, the PIN and the client name on to the backend", async () => {
     await openPanel({ pair: true });
     fireEvent.click(button("Pair Client"));
 
-    pairClient(openDialog());
+    await pairClient(openDialog());
 
     await waitFor(() => expect(calls.some((c) => c.method === "pair")).toBe(true));
-    expect(calls.find((c) => c.method === "pair")!.args).toEqual(["1234", "TV"]);
+    expect(calls.find((c) => c.method === "pair")!.args).toEqual([PENDING_REQUEST.id, "1234", "TV"]);
   });
+
+  it("cancels a pending request through the backend", async () => {
+    await openPanel();
+    fireEvent.click(button("Pair Client"));
+    const modal = openDialog();
+    const cancel = modal.getByRole("button", { name: "Cancel request" }) as HTMLButtonElement;
+    await waitFor(() => expect(cancel.disabled).toBe(false));
+
+    fireEvent.click(cancel);
+
+    await waitFor(() => expect(calls.find((c) => c.method === "cancel_pairing")?.args)
+      .toEqual([PENDING_REQUEST.id]));
+  });
+
 
   it("tells the dialog the pairing worked, so it closes", async () => {
     // Swallowing the answer costs the user the PIN: Sunshine really paired,
@@ -486,7 +500,7 @@ describe("pairing", () => {
     fireEvent.click(button("Pair Client"));
     const closeDialog = vi.fn();
 
-    pairClient(openDialog(closeDialog));
+    await pairClient(openDialog(closeDialog));
 
     await waitFor(() => expect(closeDialog).toHaveBeenCalled());
   });
@@ -496,7 +510,7 @@ describe("pairing", () => {
     fireEvent.click(button("Pair Client"));
     const before = countOf("is_sunshine_running");
 
-    pairClient(openDialog());
+    await pairClient(openDialog());
 
     await waitFor(() => expect(countOf("is_sunshine_running")).toBeGreaterThan(before));
   });
@@ -505,7 +519,7 @@ describe("pairing", () => {
     await openPanel({ pair: () => { throw new Error("backend gone"); } });
     fireEvent.click(button("Pair Client"));
 
-    pairClient(openDialog());
+    await pairClient(openDialog());
 
     expect(await screen.findByText(/Pairing failed/)).toBeTruthy();
   });
