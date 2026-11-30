@@ -479,14 +479,13 @@ describe("pairing", () => {
     expect(calls.find((c) => c.method === "pair")!.args).toEqual([PENDING_REQUEST.id, "1234", "TV"]);
   });
 
-  it("cancels a pending request through the backend", async () => {
+  it("deletes a pending request through the backend", async () => {
     await openPanel();
     fireEvent.click(button("Pair Client"));
     const modal = openDialog();
-    const cancel = modal.getByRole("button", { name: "Cancel request" }) as HTMLButtonElement;
-    await waitFor(() => expect(cancel.disabled).toBe(false));
+    const remove = await modal.findByRole("button", { name: "Delete request" }) as HTMLButtonElement;
 
-    fireEvent.click(cancel);
+    fireEvent.click(remove);
 
     await waitFor(() => expect(calls.find((c) => c.method === "cancel_pairing")?.args)
       .toEqual([PENDING_REQUEST.id]));

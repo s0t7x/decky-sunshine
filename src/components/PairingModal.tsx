@@ -79,13 +79,19 @@ export const PairingModal: FC<{
     return (
       <ModalRoot onCancel={closeModal}>
         {selected &&
-          <Field label="Pairing request">
-            <Dropdown
-              rgOptions={[...requests!].reverse().map((r) => ({ data: r.id, label: `${r.name} (${r.address})` }))}
-              selectedOption={selected.id}
-              onChange={(option) => setChosenId(option.data)}
-            />
-          </Field>
+          <>
+            <Field label="Pairing request">
+              <Dropdown
+                rgOptions={[...requests!].reverse().map((r) => ({ data: r.id, label: `${r.name} (${r.address})` }))}
+                selectedOption={selected.id}
+                onChange={(option) => setChosenId(option.data)}
+              />
+            </Field>
+            {/* Frees a client that gave up: Sunshine refuses it a new request while this one is open */}
+            <DialogButton onClick={() => cancelRequest()} disabled={ isWaitingForResponse }>
+              Delete request
+            </DialogButton>
+          </>
         }
         {requests?.length === 0 &&
           <span>No pairing request yet. Start pairing on the client (e.g. in Moonlight); it shows up here.</span>}
@@ -112,9 +118,7 @@ export const PairingModal: FC<{
         {wasPairingSuccessful === false &&
           <span style={{ color: 'red' }}>Pairing failed. Start pairing on the client again and enter its new PIN.</span>}
         <div style={{ display: 'flex', gap: '0.5em' }}>
-          <DialogButton onClick={() => cancelRequest()} disabled={ !selected || isWaitingForResponse }>
-            Cancel request
-          </DialogButton>
+          <DialogButton onClick={() => { closeModal?.(); }}>Cancel</DialogButton>
           <DialogButtonPrimary onClick={() => tryPair()} disabled={ !selected || pin.length < 4 || clientName.length < 1 || isWaitingForResponse == true }>
             Pair
           </DialogButtonPrimary>

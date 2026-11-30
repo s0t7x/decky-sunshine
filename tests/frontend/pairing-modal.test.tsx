@@ -44,7 +44,7 @@ function open(props: Props = {}) {
 }
 
 const pairButton = () => screen.getByRole("button", { name: "Pair" }) as HTMLButtonElement;
-const cancelButton = () => screen.getByRole("button", { name: "Cancel request" }) as HTMLButtonElement;
+const deleteButton = () => screen.getByRole("button", { name: "Delete request" }) as HTMLButtonElement;
 const field = (label: string) => screen.getByLabelText(label);
 const requestList = () => field("Pairing request") as HTMLSelectElement;
 
@@ -121,7 +121,7 @@ describe("the open requests", () => {
     expect(await screen.findByText(/No pairing request yet/)).toBeTruthy();
     fill("1234");
     expect(pairButton().disabled).toBe(true);
-    expect(cancelButton().disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "Delete request" })).toBeNull();
   });
 
   it("says so when Sunshine could not be asked, rather than that there is none", async () => {
@@ -191,8 +191,8 @@ describe("the open requests", () => {
   });
 });
 
-describe("cancelling a request", () => {
-  it("cancels the chosen one and shows the list without it right away", async () => {
+describe("deleting a request", () => {
+  it("deletes the chosen one and shows the list without it right away", async () => {
     // What frees a client that gave up: Sunshine refuses it a new request
     // while the old one is open
     let requests = [LAPTOP, PHONE];
@@ -204,7 +204,7 @@ describe("cancelling a request", () => {
     await waitFor(() => expect(requestList().options).toHaveLength(2));
     fireEvent.change(requestList(), { target: { value: "aaaa" } });
 
-    fireEvent.click(cancelButton());
+    fireEvent.click(deleteButton());
 
     await waitFor(() => expect(onCancelRequest).toHaveBeenCalledWith("aaaa"));
     await waitFor(() => expect(requestList().options).toHaveLength(1));
@@ -215,7 +215,7 @@ describe("cancelling a request", () => {
 
     await submit();
 
-    await waitFor(() => expect(cancelButton().disabled).toBe(true));
+    await waitFor(() => expect(deleteButton().disabled).toBe(true));
   });
 });
 
@@ -235,6 +235,18 @@ describe("pairing", () => {
     await submit();
 
     await waitFor(() => expect(onPair).toHaveBeenCalledWith("aaaa", "1234", "Living Room TV"));
+  });
+
+  it("can be closed without pairing anything", async () => {
+    const closeModal = vi.fn();
+    const onPair = vi.fn().mockResolvedValue(true);
+    open({ closeModal, onPair });
+    fill("1234");
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(closeModal).toHaveBeenCalled();
+    expect(onPair).not.toHaveBeenCalled();
   });
 
   it("closes itself once the client is paired", async () => {
