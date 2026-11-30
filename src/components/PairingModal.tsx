@@ -1,8 +1,9 @@
 import { ChangeEvent, FC } from 'react'
-import { DialogButton, DialogButtonPrimary, Dropdown, TextField, ModalRoot, Field } from "@decky/ui";
+import { DialogButton, Dropdown, TextField, ModalRoot, Field } from "@decky/ui";
 import { playSound } from "../util/util";
 import { useEffect, useRef, useState } from "react";
 import type { PendingPairing } from "../util/types";
+import { DialogButtonRow } from "./DialogButtonRow";
 
 // How often the open requests are read again, so one the user starts on the
 // client after opening the dialog shows up by itself
@@ -119,12 +120,12 @@ export const PairingModal: FC<{
         {isWaitingForResponse && <span>Waiting for response...</span>}
         {wasPairingSuccessful === false &&
           <span style={{ color: 'red' }}>Pairing failed. Start pairing on the client again and enter its new PIN.</span>}
-        <div style={{ display: 'flex', gap: '0.5em', marginTop: '1em' }}>
+        <DialogButtonRow>
           <DialogButton onClick={() => { closeModal?.(); }}>Cancel</DialogButton>
-          <DialogButtonPrimary onClick={() => tryPair()} disabled={ !selected || pin.length < 4 || clientName.length < 1 || isWaitingForResponse == true }>
+          <DialogButton onClick={() => tryPair()} disabled={ !selected || pin.length < 4 || clientName.length < 1 || isWaitingForResponse == true }>
             Pair
-          </DialogButtonPrimary>
-        </div>
+          </DialogButton>
+        </DialogButtonRow>
       </ModalRoot>
     );
 };

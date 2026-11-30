@@ -1,8 +1,9 @@
 import { FC } from 'react'
-import { DialogButton, TextField, ModalRoot, Field, DialogButtonPrimary } from "@decky/ui";
+import { DialogButton, TextField, ModalRoot, Field } from "@decky/ui";
 import { playSound } from "../util/util";
 import { useState } from "react";
 import { PasswordInput } from './PasswordInput';
+import { DialogButtonRow } from './DialogButtonRow';
 
 export const CredentialsModal: FC<{
     closeModal?: () => void;
@@ -52,12 +53,12 @@ export const CredentialsModal: FC<{
         {hadErrorOnLogin && <span style={{ color: 'red' }}>An error occurred during login. Please try again.</span>}
         {isWaitingForResponse && <span>Waiting for response...</span>}
         {wasLoginSuccessful === false && <span style={{ color: 'red' }}>Login failed. Please try again.</span>}
-        <div style={{ display: 'flex', gap: '0.5em' }}>
+        <DialogButtonRow>
           <DialogButton onClick={() => { closeModal?.(); }}>Cancel</DialogButton>
-          <DialogButtonPrimary onClick={() => tryLogin()} disabled={ localUsername.length < 1 || localPassword.length < 1 || isWaitingForResponse === true }>
+          <DialogButton onClick={() => tryLogin()} disabled={ localUsername.length < 1 || localPassword.length < 1 || isWaitingForResponse === true }>
             Login
-          </DialogButtonPrimary>
-        </div>
+          </DialogButton>
+        </DialogButtonRow>
       </ModalRoot>
     );
 };

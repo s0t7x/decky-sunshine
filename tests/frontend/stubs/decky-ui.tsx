@@ -100,7 +100,6 @@ export const DialogButton: FC<Child & { onClick?: () => void; disabled?: boolean
 ) => (
   <button onClick={onClick} disabled={disabled}>{children}</button>
 );
-export const DialogButtonPrimary = DialogButton;
 
 /** Every set of props a TextField was rendered with, in order.
  *
