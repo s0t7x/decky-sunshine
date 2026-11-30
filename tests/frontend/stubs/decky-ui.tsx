@@ -22,8 +22,12 @@ export const PanelSectionRow: FC<Child> = ({ children }) => <div>{children}</div
 // A <label> rather than a <div>, so the label text is really associated with
 // the input inside it - the modals label their text fields through the Field
 // around them, and a test should be able to find them the way a user does.
+// Without a label it is a plain <div>: the dialogs put rows of buttons in one,
+// and a <label> around them would rename the first button after all of them.
 export const Field: FC<Child & { label?: ReactNode }> = ({ label, children }) => (
-  <label>{label !== undefined && <span>{label}</span>}{children}</label>
+  label === undefined
+    ? <div>{children}</div>
+    : <label><span>{label}</span>{children}</label>
 );
 
 export const ButtonItem: FC<Child & { onClick?: () => void; disabled?: boolean }> = (
