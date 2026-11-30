@@ -89,11 +89,12 @@ export const PairingModal: FC<{
               />
             </Field>
             {/* Frees a client that gave up: Sunshine refuses it a new request while this one is open */}
-            <DialogButtonRow>
+            {/* A row of its own, or a disabled button cannot be told from the background */}
+            <Field focusable={false} bottomSeparator="none">
               <DialogButton onClick={() => cancelRequest()} disabled={ isWaitingForResponse }>
                 Delete request
               </DialogButton>
-            </DialogButtonRow>
+            </Field>
           </>
         }
         {requests?.length === 0 &&
