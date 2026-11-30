@@ -35,7 +35,10 @@ def target_dir(tmp_path):
 
 @pytest.fixture
 def target(target_dir):
-    return target_dir / "bwrap"
+    # Named after the stand-in, not "bwrap": a multicall coreutils (uutils,
+    # Ubuntu 26.04) picks the tool by the file name it was started from and
+    # exits at once as "unknown program 'bwrap'".
+    return target_dir / "sleep"
 
 
 @pytest.fixture
@@ -104,22 +107,22 @@ def test_the_copy_is_replaced_even_while_it_runs(make_controller, target):
         running.wait()
 
 
-def test_a_successful_replace_leaves_no_staging_file(make_controller, target_dir):
+def test_a_successful_replace_leaves_no_staging_file(make_controller, target_dir, target):
     make_controller()._copyBwrap()
 
     make_controller()._copyBwrap()
 
-    assert os.listdir(target_dir) == ["bwrap"]
+    assert os.listdir(target_dir) == [target.name]
 
 
-def test_a_missing_source_fails_cleanly(make_controller, target_dir, tmp_path):
+def test_a_missing_source_fails_cleanly(make_controller, target_dir, target, tmp_path):
     make_controller()._copyBwrap()
 
     assert make_controller(source=tmp_path / "does-not-exist")._copyBwrap() is False
-    assert os.listdir(target_dir) == ["bwrap"], "and leaves the previous copy in place"
+    assert os.listdir(target_dir) == [target.name], "and leaves the previous copy in place"
 
 
-def test_a_copy_that_fails_partway_still_cleans_up(make_controller, target_dir):
+def test_a_copy_that_fails_partway_still_cleans_up(make_controller, target_dir, target):
     """The test above only covers the variant where cp never gets far enough to
     create the staging file. This one is what a disk running full looks like."""
     make_controller()._copyBwrap()
@@ -134,7 +137,7 @@ def test_a_copy_that_fails_partway_still_cleans_up(make_controller, target_dir):
     controller._run_and_check = write_then_fail
 
     assert controller._copyBwrap() is False
-    assert os.listdir(target_dir) == ["bwrap"]
+    assert os.listdir(target_dir) == [target.name]
     assert controller.contexts == ["copying bwrap to its dedicated directory"], \
         "a disk running full shows up as this line and nothing else"
 
@@ -196,7 +199,7 @@ def test_a_directory_that_cannot_be_created_fails_the_copy(make_controller, tmp_
         "An error occurred when creating the bwrap directory")
 
 
-def test_a_replace_that_fails_leaves_no_staging_file(make_controller, target_dir,
+def test_a_replace_that_fails_leaves_no_staging_file(make_controller, target_dir, target,
                                                      monkeypatch, logger):
     """The staging copy is setuid-root material too; leaving it behind would
     put an unowned root-capable binary next to the real one."""
@@ -211,7 +214,7 @@ def test_a_replace_that_fails_leaves_no_staging_file(make_controller, target_dir
     assert controller._copyBwrap() is False
     assert list(target_dir.iterdir()) == []
     assert logger.raised_with_traceback(
-        f"An error occurred when moving the bwrap copy into place at {target_dir / 'bwrap'}")
+        f"An error occurred when moving the bwrap copy into place at {target}")
 
 
 def test_removing_something_that_cannot_be_removed_is_reported(bare_controller,
